@@ -1,0 +1,32 @@
+{
+  "expo": {
+    "name": "My Daily Accounts",
+    "slug": "my-daily-accounts",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "scheme": "mydailyaccounts",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "splash": {
+      "backgroundColor": "#0F9488",
+      "resizeMode": "contain"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.mydailyaccounts.app"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#0F9488"
+      },
+      "package": "com.mydailyaccounts.app"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-sqlite",
+      "expo-secure-store",
+      "expo-localization"
+    ]
+  }
+}

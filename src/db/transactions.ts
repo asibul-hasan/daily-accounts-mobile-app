@@ -1,0 +1,197 @@
+import { getDb } from './database';
+import type { Transaction, PeriodSummary, CategorySummary } from '@/types';
+
+// ── Insert ──
+
+export async function insertTransaction(tx: Omit<Transaction, 'id' | 'created_at' | 'updated_at'>): Promise<number> {
+  const db = await getDb();
+  const result = await db.runAsync(
+    `INSERT INTO transactions (type, amount_paisa, category, description, date, notes, recurring_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [tx.type, tx.amount_paisa, tx.category, tx.description, tx.date, tx.notes, tx.recurring_id ?? null]
+  );
+  return result.lastInsertRowId;
+}
+
+// ── Update ──
+
+export async function updateTransaction(id: number, tx: Partial<Omit<Transaction, 'id' | 'created_at' | 'updated_at'>>): Promise<void> {
+  const db = await getDb();
+  const fields: string[] = [];
+  const values: unknown[] = [];
+
+  if (tx.type !== undefined) { fields.push('type = ?'); values.push(tx.type); }
+  if (tx.amount_paisa !== undefined) { fields.push('amount_paisa = ?'); values.push(tx.amount_paisa); }
+  if (tx.category !== undefined) { fields.push('category = ?'); values.push(tx.category); }
+  if (tx.description !== undefined) { fields.push('description = ?'); values.push(tx.description); }
+  if (tx.date !== undefined) { fields.push('date = ?'); values.push(tx.date); }
+  if (tx.notes !== undefined) { fields.push('notes = ?'); values.push(tx.notes); }
+
+  if (fields.length === 0) return;
+  fields.push("updated_at = datetime('now')");
+  values.push(id);
+
+  await db.runAsync(`UPDATE transactions SET ${fields.join(', ')} WHERE id = ?`, values);
+}
+
+// ── Delete ──
+
+export async function deleteTransaction(id: number): Promise<void> {
+  const db = await getDb();
+  await db.runAsync('DELETE FROM transactions WHERE id = ?', [id]);
+}
+
+// ── Queries ──
+
+export async function getRecentTransactions(limit = 5): Promise<Transaction[]> {
+  const db = await getDb();
+  return db.getAllAsync<Transaction>(
+    'SELECT * FROM transactions ORDER BY date DESC, created_at DESC LIMIT ?',
+    [limit]
+  );
+}
+
+export async function getTransactionsByMonth(year: number, month: number, type?: 'income' | 'expense', offset = 0, limit = 50): Promise<Transaction[]> {
+  const db = await getDb();
+  const startDate = `${year}-${String(month + 1).padStart(2, '0')}-01`;
+  const endMonth = month === 11 ? 0 : month + 1;
+  const endYear = month === 11 ? year + 1 : year;
+  const endDate = `${endYear}-${String(endMonth + 1).padStart(2, '0')}-01`;
+
+  let query = 'SELECT * FROM transactions WHERE date >= ? AND date < ?';
+  const params: unknown[] = [startDate, endDate];
+
+  if (type) {
+    query += ' AND type = ?';
+    params.push(type);
+  }
+
+  query += ' ORDER BY date DESC, created_at DESC LIMIT ? OFFSET ?';
+  params.push(limit, offset);
+
+  return db.getAllAsync<Transaction>(query, params);
+}
+
+export async function getAllTransactions(type?: 'income' | 'expense', offset = 0, limit = 50): Promise<Transaction[]> {
+  const db = await getDb();
+  let query = 'SELECT * FROM transactions';
+  const params: unknown[] = [];
+
+  if (type) {
+    query += ' WHERE type = ?';
+    params.push(type);
+  }
+
+  query += ' ORDER BY date DESC, created_at DESC LIMIT ? OFFSET ?';
+  params.push(limit, offset);
+
+  return db.getAllAsync<Transaction>(query, params);
+}
+
+export async function getTransactionById(id: number): Promise<Transaction | null> {
+  const db = await getDb();
+  return db.getFirstAsync<Transaction>('SELECT * FROM transactions WHERE id = ?', [id]);
+}
+
+// ── Aggregates ──
+
+export async function getMonthSummary(year: number, month: number): Promise<PeriodSummary> {
+  const db = await getDb();
+  const startDate = `${year}-${String(month + 1).padStart(2, '0')}-01`;
+  const endMonth = month === 11 ? 0 : month + 1;
+  const endYear = month === 11 ? year + 1 : year;
+  const endDate = `${endYear}-${String(endMonth + 1).padStart(2, '0')}-01`;
+
+  const result = await db.getFirstAsync<{
+    income: number;
+    expense: number;
+    count: number;
+  }>(
+    `SELECT
+      COALESCE(SUM(CASE WHEN type = 'income' THEN amount_paisa ELSE 0 END), 0) as income,
+      COALESCE(SUM(CASE WHEN type = 'expense' THEN amount_paisa ELSE 0 END), 0) as expense,
+      COUNT(*) as count
+     FROM transactions
+     WHERE date >= ? AND date < ?`,
+    [startDate, endDate]
+  );
+
+  return {
+    income: result?.income ?? 0,
+    expense: result?.expense ?? 0,
+    net: (result?.income ?? 0) - (result?.expense ?? 0),
+    transactionCount: result?.count ?? 0,
+  };
+}
+
+export async function getPeriodSummary(startDate: string, endDate: string): Promise<PeriodSummary> {
+  const db = await getDb();
+  const result = await db.getFirstAsync<{
+    income: number;
+    expense: number;
+    count: number;
+  }>(
+    `SELECT
+      COALESCE(SUM(CASE WHEN type = 'income' THEN amount_paisa ELSE 0 END), 0) as income,
+      COALESCE(SUM(CASE WHEN type = 'expense' THEN amount_paisa ELSE 0 END), 0) as expense,
+      COUNT(*) as count
+     FROM transactions
+     WHERE date >= ? AND date < ?`,
+    [startDate, endDate]
+  );
+
+  return {
+    income: result?.income ?? 0,
+    expense: result?.expense ?? 0,
+    net: (result?.income ?? 0) - (result?.expense ?? 0),
+    transactionCount: result?.count ?? 0,
+  };
+}
+
+export async function getCategoryBreakdown(startDate: string, endDate: string, type: 'income' | 'expense'): Promise<CategorySummary[]> {
+  const db = await getDb();
+  const rows = await db.getAllAsync<{ category: string; total: number }>(
+    `SELECT category, SUM(amount_paisa) as total
+     FROM transactions
+     WHERE date >= ? AND date < ? AND type = ?
+     GROUP BY category
+     ORDER BY total DESC`,
+    [startDate, endDate, type]
+  );
+
+  const grandTotal = rows.reduce((sum, r) => sum + r.total, 0);
+  return rows.map((r) => ({
+    category: r.category,
+    total: r.total,
+    percentage: grandTotal > 0 ? (r.total / grandTotal) * 100 : 0,
+  }));
+}
+
+export async function searchTransactions(query: string, startDate?: string, endDate?: string): Promise<Transaction[]> {
+  const db = await getDb();
+  let sql = `SELECT * FROM transactions WHERE (description LIKE ? OR category LIKE ? OR notes LIKE ?)`;
+  const params: unknown[] = [`%${query}%`, `%${query}%`, `%${query}%`];
+
+  if (startDate) {
+    sql += ' AND date >= ?';
+    params.push(startDate);
+  }
+  if (endDate) {
+    sql += ' AND date < ?';
+    params.push(endDate);
+  }
+
+  sql += ' ORDER BY date DESC, created_at DESC LIMIT 100';
+  return db.getAllAsync<Transaction>(sql, params);
+}
+
+export async function getTransactionCount(): Promise<number> {
+  const db = await getDb();
+  const result = await db.getFirstAsync<{ count: number }>('SELECT COUNT(*) as count FROM transactions');
+  return result?.count ?? 0;
+}
+
+export async function clearAllTransactions(): Promise<void> {
+  const db = await getDb();
+  await db.execAsync('DELETE FROM transactions; DELETE FROM recurring_rules;');
+}
