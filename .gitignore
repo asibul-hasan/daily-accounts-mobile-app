@@ -1,0 +1,31 @@
+# Expo / React Native
+node_modules/
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+.kotlin/
+
+# TypeScript
+*.tsbuildinfo
+
+# Local env files
+.env*.local
+
+# Native / build artifacts
+/android
+*.keystore
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Debug logs
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store

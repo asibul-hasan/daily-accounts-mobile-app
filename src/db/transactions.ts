@@ -1,3 +1,4 @@
+import type { SQLiteBindValue } from 'expo-sqlite';
 import { getDb } from './database';
 import type { Transaction, PeriodSummary, CategorySummary } from '@/types';
 
@@ -18,7 +19,7 @@ export async function insertTransaction(tx: Omit<Transaction, 'id' | 'created_at
 export async function updateTransaction(id: number, tx: Partial<Omit<Transaction, 'id' | 'created_at' | 'updated_at'>>): Promise<void> {
   const db = await getDb();
   const fields: string[] = [];
-  const values: unknown[] = [];
+  const values: SQLiteBindValue[] = [];
 
   if (tx.type !== undefined) { fields.push('type = ?'); values.push(tx.type); }
   if (tx.amount_paisa !== undefined) { fields.push('amount_paisa = ?'); values.push(tx.amount_paisa); }
@@ -59,7 +60,7 @@ export async function getTransactionsByMonth(year: number, month: number, type?:
   const endDate = `${endYear}-${String(endMonth + 1).padStart(2, '0')}-01`;
 
   let query = 'SELECT * FROM transactions WHERE date >= ? AND date < ?';
-  const params: unknown[] = [startDate, endDate];
+  const params: SQLiteBindValue[] = [startDate, endDate];
 
   if (type) {
     query += ' AND type = ?';
@@ -75,7 +76,7 @@ export async function getTransactionsByMonth(year: number, month: number, type?:
 export async function getAllTransactions(type?: 'income' | 'expense', offset = 0, limit = 50): Promise<Transaction[]> {
   const db = await getDb();
   let query = 'SELECT * FROM transactions';
-  const params: unknown[] = [];
+  const params: SQLiteBindValue[] = [];
 
   if (type) {
     query += ' WHERE type = ?';
@@ -170,7 +171,7 @@ export async function getCategoryBreakdown(startDate: string, endDate: string, t
 export async function searchTransactions(query: string, startDate?: string, endDate?: string): Promise<Transaction[]> {
   const db = await getDb();
   let sql = `SELECT * FROM transactions WHERE (description LIKE ? OR category LIKE ? OR notes LIKE ?)`;
-  const params: unknown[] = [`%${query}%`, `%${query}%`, `%${query}%`];
+  const params: SQLiteBindValue[] = [`%${query}%`, `%${query}%`, `%${query}%`];
 
   if (startDate) {
     sql += ' AND date >= ?';

@@ -1,3 +1,4 @@
+import type { SQLiteBindValue } from 'expo-sqlite';
 import { getDb } from './database';
 import type { RecurringRule, Transaction } from '@/types';
 import { todayStr } from '@/utils/format';
@@ -45,7 +46,7 @@ export async function updateRecurringRule(
 ): Promise<void> {
   const db = await getDb();
   const fields: string[] = [];
-  const values: unknown[] = [];
+  const values: SQLiteBindValue[] = [];
 
   for (const [key, value] of Object.entries(rule)) {
     if (value !== undefined) {

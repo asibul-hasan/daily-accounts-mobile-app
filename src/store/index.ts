@@ -82,8 +82,9 @@ export const useDashboardStore = create<DashboardState>((set) => ({
 
   reload: async () => {
     set({ loading: true });
-    const year = now.getFullYear();
-    const month = now.getMonth();
+    const currentNow = new Date();
+    const year = currentNow.getFullYear();
+    const month = currentNow.getMonth();
 
     const [recent, summary, count] = await Promise.all([
       getRecentTransactions(5),
