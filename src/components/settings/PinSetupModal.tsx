@@ -9,9 +9,9 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
-import * as SecureStore from 'expo-secure-store';
-import * as Crypto from 'expo-crypto';
 import { colors, radius, spacing, typography } from '@/constants/theme';
+import { setPin, verifyPin, deletePin } from '@/utils/pin';
+import { logError } from '@/utils/logger';
 import i18n from '@/i18n';
 import { useSettingsStore } from '@/store';
 
@@ -57,42 +57,22 @@ export function PinSetupModal({
     }
   }, [visible, mode]);
 
-  const verifyCurrentPin = useCallback(async (entered: string): Promise<boolean> => {
-    const storedHash = await SecureStore.getItemAsync('pin_hash');
-    const storedSalt = await SecureStore.getItemAsync('pin_salt');
-    if (!storedHash || !storedSalt) return false;
-    const hash = await Crypto.digestStringAsync(
-      Crypto.CryptoDigestAlgorithm.SHA256,
-      storedSalt + entered
-    );
-    return hash === storedHash;
-  }, []);
-
-  const saveNewPin = useCallback(async (newPin: string) => {
-    const salt = Crypto.randomUUID();
-    const hash = await Crypto.digestStringAsync(
-      Crypto.CryptoDigestAlgorithm.SHA256,
-      salt + newPin
-    );
-    await SecureStore.setItemAsync('pin_salt', salt);
-    await SecureStore.setItemAsync('pin_hash', hash);
-  }, []);
-
   const handleCompletePin = useCallback(
     async (entered: string) => {
       if (busy) return;
       setBusy(true);
       try {
         if (step === 'verify_current') {
-          const valid = await verifyCurrentPin(entered);
+          // verifyPin fails closed: SecureStore errors are treated as a
+          // wrong PIN rather than silently granting access.
+          const valid = await verifyPin(entered);
           if (!valid) {
             setError(i18n.t('wrongPIN'));
             setPin('');
             return;
           }
           if (mode === 'verify_disable') {
-            await SecureStore.deleteItemAsync('pin_hash');
-            await SecureStore.deleteItemAsync('pin_salt');
+            await deletePin();
             onSuccess();
             return;
           }
@@ -122,10 +102,11 @@ export function PinSetupModal({
             setStep('enter_new');
             return;
           }
-          await saveNewPin(entered);
+          await setPin(entered);
           onSuccess();
         }
-      } catch {
+      } catch (err) {
+        logError('pin setup', err);
         setError(
           language === 'bn'
             ? 'পিন সংরক্ষণ করা যায়নি।'
@@ -136,7 +117,7 @@ export function PinSetupModal({
         setBusy(false);
       }
     },
-    [busy, step, mode, firstPin, language, verifyCurrentPin, saveNewPin, onSuccess]
+    [busy, step, mode, firstPin, language, onSuccess]
   );
 
   const handleDigit = (digit: string) => {

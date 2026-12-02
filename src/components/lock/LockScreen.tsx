@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { View, Text, StyleSheet, Animated } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import * as SecureStore from 'expo-secure-store';
-import * as Crypto from 'expo-crypto';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { colors, spacing, typography } from '@/constants/theme';
 import { useLockStore, useSettingsStore } from '@/store';
+import { verifyPin } from '@/utils/pin';
+import { logError } from '@/utils/logger';
 import i18n from '@/i18n';
 import PinPad from './PinPad';
 
@@ -77,35 +77,19 @@ export default function LockScreen() {
     ]).start();
   }, [shakeAnim]);
 
-  const verifyPin = useCallback(
+  const verifyPinEntry = useCallback(
     async (enteredPin: string) => {
-      try {
-        const [storedHash, storedSalt] = await Promise.all([
-          SecureStore.getItemAsync('pin_hash'),
-          SecureStore.getItemAsync('pin_salt'),
-        ]);
-        if (!storedHash || !storedSalt) {
-          setPin('');
-          setError(i18n.t('wrongPIN'));
-          return;
-        }
+      // verifyPin() fails closed: SecureStore errors or a missing hash/salt
+      // pair are treated as denied access, never as a bypass.
+      const valid = await verifyPin(enteredPin);
 
-        const hash = await Crypto.digestStringAsync(
-          Crypto.CryptoDigestAlgorithm.SHA256,
-          storedSalt + enteredPin,
-        );
-
-        if (hash === storedHash) {
-          unlock();
-          setPin('');
-          setError('');
-        } else {
-          addFailedAttempt();
-          shake();
-          setPin('');
-          setError(i18n.t('wrongPIN'));
-        }
-      } catch {
+      if (valid) {
+        unlock();
+        setPin('');
+        setError('');
+      } else {
+        addFailedAttempt();
+        shake();
         setPin('');
         setError(i18n.t('wrongPIN'));
       }
@@ -120,10 +104,10 @@ export default function LockScreen() {
       setPin(next);
       setError('');
       if (next.length === PIN_LENGTH) {
-        verifyPin(next);
+        verifyPinEntry(next);
       }
     },
-    [pin, cooldownSeconds, verifyPin],
+    [pin, cooldownSeconds, verifyPinEntry],
   );
 
   const handleDelete = useCallback(() => {
@@ -145,8 +129,9 @@ export default function LockScreen() {
         setPin('');
         setError('');
       }
-    } catch {
-      // User cancelled or authentication failed
+    } catch (err) {
+      // User cancelled or the auth API errored — log unexpected failures.
+      logError('biometric auth', err);
     }
   }, [cooldownSeconds, unlock]);
 

@@ -3,13 +3,26 @@ import * as SQLite from 'expo-sqlite';
 const DB_NAME = 'mydailyaccounts.db';
 const SCHEMA_VERSION = 1;
 
-let db: SQLite.SQLiteDatabase | null = null;
+// Memoize the whole initialization promise (not just the instance) so that
+// concurrent first-time callers share one open + migration run instead of
+// racing to migrate the schema in parallel.
+let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
-export async function getDb(): Promise<SQLite.SQLiteDatabase> {
-  if (db) return db;
-  db = await SQLite.openDatabaseAsync(DB_NAME);
-  await runMigrations(db);
-  return db;
+export function getDb(): Promise<SQLite.SQLiteDatabase> {
+  if (!dbPromise) {
+    dbPromise = openAndMigrate().catch((err) => {
+      // Reset so a transient failure doesn't poison every later call.
+      dbPromise = null;
+      throw err;
+    });
+  }
+  return dbPromise;
+}
+
+async function openAndMigrate(): Promise<SQLite.SQLiteDatabase> {
+  const database = await SQLite.openDatabaseAsync(DB_NAME);
+  await runMigrations(database);
+  return database;
 }
 
 async function runMigrations(database: SQLite.SQLiteDatabase): Promise<void> {
@@ -63,8 +76,10 @@ async function runMigrations(database: SQLite.SQLiteDatabase): Promise<void> {
 }
 
 export async function closeDb(): Promise<void> {
-  if (db) {
-    await db.closeAsync();
-    db = null;
+  const pending = dbPromise;
+  dbPromise = null;
+  if (pending) {
+    const database = await pending;
+    await database.closeAsync();
   }
 }

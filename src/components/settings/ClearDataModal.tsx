@@ -10,12 +10,12 @@ import {
   Platform,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import * as SecureStore from 'expo-secure-store';
-import * as Crypto from 'expo-crypto';
 import { colors, radius, spacing, typography, shadow } from '@/constants/theme';
 import { Button } from '@/components/ui';
 import { clearAllTransactions } from '@/db';
 import { useSettingsStore, useDashboardStore, useLockStore } from '@/store';
+import { verifyPin, deletePin } from '@/utils/pin';
+import { logError } from '@/utils/logger';
 import i18n, { setLanguage } from '@/i18n';
 import { exportBackupJson } from './ExportRestoreSection';
 
@@ -60,7 +60,8 @@ export function ClearDataModal({
         language === 'bn' ? 'JSON ব্যাকআপ সম্পন্ন হয়েছে' : 'JSON backup exported',
         'success'
       );
-    } catch {
+    } catch (err) {
+      logError('clear-data export', err);
       onFeedback(
         language === 'bn' ? 'রপ্তানি ব্যর্থ হয়েছে' : 'Export failed',
         'error'
@@ -79,18 +80,13 @@ export function ClearDataModal({
         setError(i18n.t('enterPIN'));
         return;
       }
-      const storedHash = await SecureStore.getItemAsync('pin_hash');
-      const storedSalt = await SecureStore.getItemAsync('pin_salt');
-      if (storedHash && storedSalt) {
-        const hash = await Crypto.digestStringAsync(
-          Crypto.CryptoDigestAlgorithm.SHA256,
-          storedSalt + pinInput
-        );
-        if (hash !== storedHash) {
-          setError(i18n.t('wrongPIN'));
-          setPinInput('');
-          return;
-        }
+      // Fails closed: a SecureStore error or missing hash means we refuse the
+      // destructive action rather than skipping verification.
+      const valid = await verifyPin(pinInput);
+      if (!valid) {
+        setError(i18n.t('wrongPIN'));
+        setPinInput('');
+        return;
       }
     } else if (confirmText.trim() !== 'DELETE') {
       setError(i18n.t('typeDELETE'));
@@ -100,15 +96,15 @@ export function ClearDataModal({
     setBusy(true);
     try {
       await clearAllTransactions();
-      await SecureStore.deleteItemAsync('pin_hash');
-      await SecureStore.deleteItemAsync('pin_salt');
+      await deletePin();
       await useSettingsStore.getState().reset();
       setLanguage('en');
       useLockStore.getState().unlock();
       await useDashboardStore.getState().reload();
       onCleared();
       onClose();
-    } catch {
+    } catch (err) {
+      logError('clear data', err);
       setError(
         language === 'bn'
           ? 'ডেটা মুছে ফেলা যায়নি।'
