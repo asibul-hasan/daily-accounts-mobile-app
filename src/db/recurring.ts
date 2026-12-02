@@ -92,6 +92,10 @@ function advanceDate(current: Date, frequency: 'daily' | 'weekly' | 'monthly', d
  * Process all active recurring rules, inserting transactions for every
  * missed date up to and including today. Returns the count of generated
  * transactions.
+ *
+ * All inserts + next_run updates for a rule happen inside a transaction, so
+ * an interrupted run can never leave "half-processed" state (inserted
+ * transactions whose next_run wasn't advanced → duplicates on next launch).
  */
 export async function processRecurringRules(): Promise<number> {
   const db = await getDb();
@@ -102,23 +106,37 @@ export async function processRecurringRules(): Promise<number> {
   for (const rule of rules) {
     let nextRun = parseISO(rule.next_run);
 
-    while (isBefore(nextRun, today) || isEqual(nextRun, today)) {
-      const dateStr = format(nextRun, 'yyyy-MM-dd');
-
-      await db.runAsync(
-        `INSERT INTO transactions (type, amount_paisa, category, description, date, notes, recurring_id)
-         VALUES (?, ?, ?, ?, ?, '', ?)`,
-        [rule.type, rule.amount_paisa, rule.category, rule.description, dateStr, rule.id]
-      );
-      generated++;
-
-      nextRun = advanceDate(nextRun, rule.frequency, rule.day_of_month);
+    if (!isBefore(nextRun, today) && !isEqual(nextRun, today)) {
+      continue; // nothing due — skip without touching the DB
     }
 
-    await db.runAsync(
-      'UPDATE recurring_rules SET next_run = ? WHERE id = ?',
-      [format(nextRun, 'yyyy-MM-dd'), rule.id]
-    );
+    await db.withTransactionAsync(async () => {
+      while (isBefore(nextRun, today) || isEqual(nextRun, today)) {
+        const dateStr = format(nextRun, 'yyyy-MM-dd');
+
+        // Idempotency guard: never insert a duplicate for the same rule+date.
+        const existing = await db.getFirstAsync<{ c: number }>(
+          `SELECT COUNT(*) as c FROM transactions
+           WHERE recurring_id = ? AND date = ?`,
+          [rule.id, dateStr]
+        );
+        if ((existing?.c ?? 0) === 0) {
+          await db.runAsync(
+            `INSERT INTO transactions (type, amount_paisa, category, description, date, notes, recurring_id)
+             VALUES (?, ?, ?, ?, ?, '', ?)`,
+            [rule.type, rule.amount_paisa, rule.category, rule.description, dateStr, rule.id]
+          );
+          generated++;
+        }
+
+        nextRun = advanceDate(nextRun, rule.frequency, rule.day_of_month);
+      }
+
+      await db.runAsync(
+        'UPDATE recurring_rules SET next_run = ? WHERE id = ?',
+        [format(nextRun, 'yyyy-MM-dd'), rule.id]
+      );
+    });
   }
 
   return generated;

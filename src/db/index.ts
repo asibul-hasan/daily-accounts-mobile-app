@@ -1,5 +1,6 @@
 export { getDb, closeDb } from './database';
 export {
+  PAGE_SIZE,
   insertTransaction,
   updateTransaction,
   deleteTransaction,

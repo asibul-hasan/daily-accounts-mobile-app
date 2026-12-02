@@ -1,6 +1,10 @@
 import type { SQLiteBindValue } from 'expo-sqlite';
 import { getDb } from './database';
+import { getMonthBounds } from '@/utils/date';
 import type { Transaction, PeriodSummary, CategorySummary } from '@/types';
+
+/** Default page size for paginated transaction queries. */
+export const PAGE_SIZE = 50;
 
 // ── Insert ──
 
@@ -52,12 +56,15 @@ export async function getRecentTransactions(limit = 5): Promise<Transaction[]> {
   );
 }
 
-export async function getTransactionsByMonth(year: number, month: number, type?: 'income' | 'expense', offset = 0, limit = 50): Promise<Transaction[]> {
+export async function getTransactionsByMonth(
+  year: number,
+  month: number,
+  type?: 'income' | 'expense',
+  offset = 0,
+  limit = PAGE_SIZE,
+): Promise<Transaction[]> {
   const db = await getDb();
-  const startDate = `${year}-${String(month + 1).padStart(2, '0')}-01`;
-  const endMonth = month === 11 ? 0 : month + 1;
-  const endYear = month === 11 ? year + 1 : year;
-  const endDate = `${endYear}-${String(endMonth + 1).padStart(2, '0')}-01`;
+  const { startDate, endDate } = getMonthBounds(year, month);
 
   let query = 'SELECT * FROM transactions WHERE date >= ? AND date < ?';
   const params: SQLiteBindValue[] = [startDate, endDate];
@@ -73,7 +80,11 @@ export async function getTransactionsByMonth(year: number, month: number, type?:
   return db.getAllAsync<Transaction>(query, params);
 }
 
-export async function getAllTransactions(type?: 'income' | 'expense', offset = 0, limit = 50): Promise<Transaction[]> {
+export async function getAllTransactions(
+  type?: 'income' | 'expense',
+  offset = 0,
+  limit = PAGE_SIZE,
+): Promise<Transaction[]> {
   const db = await getDb();
   let query = 'SELECT * FROM transactions';
   const params: SQLiteBindValue[] = [];
@@ -98,10 +109,7 @@ export async function getTransactionById(id: number): Promise<Transaction | null
 
 export async function getMonthSummary(year: number, month: number): Promise<PeriodSummary> {
   const db = await getDb();
-  const startDate = `${year}-${String(month + 1).padStart(2, '0')}-01`;
-  const endMonth = month === 11 ? 0 : month + 1;
-  const endYear = month === 11 ? year + 1 : year;
-  const endDate = `${endYear}-${String(endMonth + 1).padStart(2, '0')}-01`;
+  const { startDate, endDate } = getMonthBounds(year, month);
 
   const result = await db.getFirstAsync<{
     income: number;
@@ -168,10 +176,21 @@ export async function getCategoryBreakdown(startDate: string, endDate: string, t
   }));
 }
 
-export async function searchTransactions(query: string, startDate?: string, endDate?: string): Promise<Transaction[]> {
+/** Escape LIKE wildcards so user-typed % and _ match literally. */
+function escapeLike(term: string): string {
+  return term.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+export async function searchTransactions(
+  query: string,
+  startDate?: string,
+  endDate?: string,
+  limit = 100,
+): Promise<Transaction[]> {
   const db = await getDb();
-  let sql = `SELECT * FROM transactions WHERE (description LIKE ? OR category LIKE ? OR notes LIKE ?)`;
-  const params: SQLiteBindValue[] = [`%${query}%`, `%${query}%`, `%${query}%`];
+  const pattern = `%${escapeLike(query)}%`;
+  let sql = `SELECT * FROM transactions WHERE (description LIKE ? ESCAPE '\\' OR category LIKE ? ESCAPE '\\' OR notes LIKE ? ESCAPE '\\')`;
+  const params: SQLiteBindValue[] = [pattern, pattern, pattern];
 
   if (startDate) {
     sql += ' AND date >= ?';
@@ -182,7 +201,8 @@ export async function searchTransactions(query: string, startDate?: string, endD
     params.push(endDate);
   }
 
-  sql += ' ORDER BY date DESC, created_at DESC LIMIT 100';
+  sql += ' ORDER BY date DESC, created_at DESC LIMIT ?';
+  params.push(limit);
   return db.getAllAsync<Transaction>(sql, params);
 }
 

@@ -7,6 +7,7 @@ import {
   getMonthSummary,
   getTransactionCount,
 } from '@/db';
+import { logError } from '@/utils/logger';
 
 // ── Settings Store ──
 
@@ -32,7 +33,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       } else {
         set({ loaded: true });
       }
-    } catch {
+    } catch (err) {
+      logError('settings.load', err);
       set({ loaded: true });
     }
   },
@@ -40,15 +42,21 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   update: async (patch) => {
     const current = get();
     const next = { ...current, ...patch };
-    await AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify({
-      monthlyBudgetPaisa: next.monthlyBudgetPaisa,
-      warnPercent: next.warnPercent,
-      pinEnabled: next.pinEnabled,
-      biometricEnabled: next.biometricEnabled,
-      language: next.language,
-      lastRecurringRunDate: next.lastRecurringRunDate,
-      weekStart: next.weekStart,
-    }));
+    try {
+      await AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify({
+        monthlyBudgetPaisa: next.monthlyBudgetPaisa,
+        warnPercent: next.warnPercent,
+        pinEnabled: next.pinEnabled,
+        biometricEnabled: next.biometricEnabled,
+        language: next.language,
+        lastRecurringRunDate: next.lastRecurringRunDate,
+        weekStart: next.weekStart,
+      }));
+    } catch (err) {
+      // Persisting failed — don't leave memory state silently diverged from
+      // disk; log and still apply in-memory so the UI stays responsive.
+      logError('settings.update persist', err);
+    }
     set(patch);
   },
 
@@ -72,6 +80,10 @@ interface DashboardState {
 
 const now = new Date();
 
+// Request-id guard: if two reloads overlap (e.g. rapid tab focus changes),
+// the older response must not overwrite the newer one.
+let dashboardRequestId = 0;
+
 export const useDashboardStore = create<DashboardState>((set) => ({
   recentTransactions: [],
   monthSummary: { income: 0, expense: 0, net: 0, transactionCount: 0 },
@@ -81,25 +93,36 @@ export const useDashboardStore = create<DashboardState>((set) => ({
   currentMonth: now.getMonth(),
 
   reload: async () => {
+    const reqId = ++dashboardRequestId;
     set({ loading: true });
     const currentNow = new Date();
     const year = currentNow.getFullYear();
     const month = currentNow.getMonth();
 
-    const [recent, summary, count] = await Promise.all([
-      getRecentTransactions(5),
-      getMonthSummary(year, month),
-      getTransactionCount(),
-    ]);
+    try {
+      const [recent, summary, count] = await Promise.all([
+        getRecentTransactions(5),
+        getMonthSummary(year, month),
+        getTransactionCount(),
+      ]);
 
-    set({
-      recentTransactions: recent,
-      monthSummary: summary,
-      transactionCount: count,
-      loading: false,
-      currentYear: year,
-      currentMonth: month,
-    });
+      if (reqId !== dashboardRequestId) return; // a newer reload superseded us
+
+      set({
+        recentTransactions: recent,
+        monthSummary: summary,
+        transactionCount: count,
+        loading: false,
+        currentYear: year,
+        currentMonth: month,
+      });
+    } catch (err) {
+      logError('dashboard.reload', err);
+      // Always clear the spinner — otherwise a DB hiccup freezes the UI.
+      if (reqId === dashboardRequestId) {
+        set({ loading: false });
+      }
+    }
   },
 }));
 
